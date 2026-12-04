@@ -7,13 +7,25 @@ X-WR-TIMEZONE:Europe/London
 REFRESH-INTERVAL;VALUE=DURATION:PT12H
 X-PUBLISHED-TTL:PT12H
 BEGIN:VEVENT
-UID:34ecc87a8e8c995f75483b51c8b9ce8850161f1e@stmewan-calendar
-DTSTAMP:20261203T125912Z
+UID:f2d499ebf3056fb9934869c49cc067672e8ac862@stmewan-calendar
+DTSTAMP:20261204T193023Z
 DTSTART;TZID=Europe/London:20261209T190000
 DTEND;TZID=Europe/London:20261209T210000
 SUMMARY:St Mewan Parish - Ordinary Council Meeting at St Marks Church Hall\
  , Sticker
-DESCRIPTION:
+DESCRIPTION:Agenda (Agenda): https://www.stmewanparishcouncil.gov.uk/_UserF
+ iles/Files/_Agendas/210467-WS_FC_Agenda_9th_December__26.pdf
+SEQUENCE:0
+END:VEVENT
+BEGIN:VEVENT
+UID:492fe511704c1da34251658b34cb57d6ac949192@stmewan-calendar
+DTSTAMP:20261204T193025Z
+DTSTART;TZID=Europe/London:20261209T180000
+DTEND;TZID=Europe/London:20261209T185500
+SUMMARY:St Mewan Parish - Finance\, Staffing\, General Purposes & Audit Mee
+ ting
+DESCRIPTION:Agenda (Agenda): https://www.stmewanparishcouncil.gov.uk/_UserF
+ iles/Files/_Agendas/3273-WS_9th_December_26.pdf
 SEQUENCE:0
 END:VEVENT
 END:VCALENDAR
