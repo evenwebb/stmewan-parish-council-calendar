@@ -1,0 +1,3 @@
+# Normalise source text; iCalendar's RFC 5545 CRLF is intentional.
+* text=auto eol=lf
+*.ics -text

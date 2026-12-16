@@ -166,3 +166,12 @@ Use the raw GitHub `.ics` URL as a subscription URL:
 ## 📄 License
 
 [GPL-3.0](LICENSE)
+
+## Project layout
+
+- `generate_ics.py` — standalone scraper and calendar generator.
+- `tests/` — offline regression tests for the year selector, source reconciliation and output validation.
+- `.github/workflows/scrape.yml` — scheduled and code-change validation.
+- `stmewan.ics` and `index.html` — generated public calendar and website; intentionally remain at repository root to preserve existing subscription and GitHub Pages URLs.
+
+The repository uses UTF-8 and LF for source files, and CRLF for iCalendar files. Run tests with `python -m unittest discover -s tests`. Python formatting is configured in `pyproject.toml` (Ruff); install `requirements-dev.txt`, run `ruff check generate_ics.py tests` and `ruff format generate_ics.py tests` when changing source. CI checks the same rules.

@@ -47,7 +47,12 @@ jobs:
       - name: Install dependencies
         env:
           UV_SYSTEM_PYTHON: 1
-        run: uv pip install -r requirements.txt
+        run: uv pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Check Python formatting and imports
+        run: |
+          ruff check generate_ics.py tests
+          ruff format --check generate_ics.py tests
 
       - name: Run scraper tests
         run: python -m unittest discover -s tests

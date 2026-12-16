@@ -1,10 +1,11 @@
 import unittest
 from datetime import date
-from unittest.mock import patch, Mock
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
 
 import requests
+
 import generate_ics as scraper
 
 
@@ -20,15 +21,19 @@ def page(events, years=(2027, 2026), selected=None):
         for year in years
     )
     selector = (
-        f'<form method="post" action="./Full_Council_24620.aspx">'
-        '<input type="hidden" name="__VIEWSTATE" value="state">'
-        '<input type="hidden" name="__EVENTVALIDATION" value="validation">'
-        f'<p><select name="ctl$ddlYear">{options}</select>'
-        '<input type="submit" name="ctl$Button1" value="Submit"></p></form>'
-    ) if years else ""
+        (
+            f'<form method="post" action="./Full_Council_24620.aspx">'
+            '<input type="hidden" name="__VIEWSTATE" value="state">'
+            '<input type="hidden" name="__EVENTVALIDATION" value="validation">'
+            f'<p><select name="ctl$ddlYear">{options}</select>'
+            '<input type="submit" name="ctl$Button1" value="Submit"></p></form>'
+        )
+        if years
+        else ""
+    )
     return selector + "".join(
         f'<div class="minutes"><h4>{day}</h4><p>19:00 to 21:00</p>'
-        f'<p>Ordinary Council Meeting at St Marks Church Hall, Sticker</p></div>'
+        f"<p>Ordinary Council Meeting at St Marks Church Hall, Sticker</p></div>"
         for day in events
     )
 
@@ -59,10 +64,15 @@ class YearRolloverTests(unittest.TestCase):
         self.assertIn("DTEND;TZID=Europe/London:20270113T210000", events[1])
         self.assertIn("St Marks Church Hall", events[1])
         self.assertEqual(fetch.call_args.kwargs["method"], "POST")
-        self.assertEqual(fetch.call_args.kwargs["data"], {
-            "__VIEWSTATE": "state", "__EVENTVALIDATION": "validation",
-            "ctl$ddlYear": "2027", "ctl$Button1": "Submit",
-        })
+        self.assertEqual(
+            fetch.call_args.kwargs["data"],
+            {
+                "__VIEWSTATE": "state",
+                "__EVENTVALIDATION": "validation",
+                "ctl$ddlYear": "2027",
+                "ctl$Button1": "Submit",
+            },
+        )
         self.assertIs(fetch.call_args_list[0].kwargs["session"], fetch.call_args.kwargs["session"])
 
     @patch.object(scraper, "date", DecemberDate)
@@ -99,10 +109,15 @@ class YearRolloverTests(unittest.TestCase):
         self.assertEqual(fetch.call_count, 1)
 
     def test_incomplete_scrape_keeps_existing_calendar(self):
-        with TemporaryDirectory() as tmp, patch.object(scraper, "OUTPUT_DIR", tmp), \
-                patch.object(scraper, "fetch_with_retries", return_value=response("")), \
-                patch.object(scraper, "discover_meeting_pages", return_value=[MEETING, MEETING]), \
-                patch.object(scraper, "fetch_meeting_events", side_effect=[(["event"], True), ([], False)]):
+        with (
+            TemporaryDirectory() as tmp,
+            patch.object(scraper, "OUTPUT_DIR", tmp),
+            patch.object(scraper, "fetch_with_retries", return_value=response("")),
+            patch.object(scraper, "discover_meeting_pages", return_value=[MEETING, MEETING]),
+            patch.object(
+                scraper, "fetch_meeting_events", side_effect=[(["event"], True), ([], False)]
+            ),
+        ):
             output = Path(tmp) / scraper.OUTPUT_FILE
             output.write_text("previous calendar")
             with self.assertRaises(SystemExit) as error:

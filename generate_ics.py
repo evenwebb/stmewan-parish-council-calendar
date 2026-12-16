@@ -6,15 +6,16 @@ website and generates an iCalendar (.ics) file that can be imported into
 calendar applications.
 """
 
+import hashlib
+import logging
 import os
 import re
 import sys
-import logging
-import hashlib
 import time
 from datetime import date, datetime, timedelta, timezone
-from typing import Optional, Tuple, List, Dict
+from typing import Dict, List, Optional, Tuple
 from urllib.parse import urljoin
+
 import requests
 from bs4 import BeautifulSoup
 
@@ -107,6 +108,7 @@ HARDCODED_MEETING_TYPES = [
     },
 ]
 
+
 def parse_event_date(date_str: str) -> Optional[date]:
     """
     Parse a date string in the format 'DD MMM YY' to a date object.
@@ -182,6 +184,7 @@ def parse_event_date(date_str: str) -> Optional[date]:
         logging.error(f"Invalid date components in '{date_str}': {e}")
         return None
 
+
 def parse_time_range(time_str: str) -> Tuple[Optional[str], Optional[str]]:
     """
     Parse a time range string to extract start and end times.
@@ -226,6 +229,7 @@ def parse_time_range(time_str: str) -> Tuple[Optional[str], Optional[str]]:
     logging.warning(f"Failed to parse time range: '{time_str}'")
     return None, None
 
+
 def make_ics_event(dtstart: datetime, dtend: datetime, summary: str, description: str = "") -> str:
     """
     Generate an iCalendar event string in VEVENT format.
@@ -260,10 +264,7 @@ def make_ics_event(dtstart: datetime, dtend: datetime, summary: str, description
 
 def _escape_and_fold_ical_text(text: str, prefix: str = "") -> str:
     escaped = (
-        text.replace("\\", "\\\\")
-        .replace(";", r"\;")
-        .replace(",", r"\,")
-        .replace("\n", r"\n")
+        text.replace("\\", "\\\\").replace(";", r"\;").replace(",", r"\,").replace("\n", r"\n")
     )
     full_line = prefix + escaped
     if len(full_line) <= ICAL_LINE_LENGTH:
@@ -271,9 +272,10 @@ def _escape_and_fold_ical_text(text: str, prefix: str = "") -> str:
     chunks = [full_line[:ICAL_LINE_LENGTH]]
     remaining = full_line[ICAL_LINE_LENGTH:]
     while remaining:
-        chunks.append(" " + remaining[:ICAL_LINE_LENGTH - 1])
-        remaining = remaining[ICAL_LINE_LENGTH - 1:]
+        chunks.append(" " + remaining[: ICAL_LINE_LENGTH - 1])
+        remaining = remaining[ICAL_LINE_LENGTH - 1 :]
     return ICAL_NEWLINE.join(chunks)
+
 
 def extract_events_from_html(html: str, meeting_type: str) -> List[str]:
     """
@@ -308,7 +310,9 @@ def extract_events_from_html(html: str, meeting_type: str) -> List[str]:
             raise ValueError(f"Could not parse date for {meeting_type}: '{date_str}'")
 
         if event_date < today:
-            logging.debug(f"Skipping past event for {meeting_type}: {event_date} (raw='{date_str}')")
+            logging.debug(
+                f"Skipping past event for {meeting_type}: {event_date} (raw='{date_str}')"
+            )
             continue
 
         p_tags = minutes_div.find_all("p")
@@ -326,7 +330,9 @@ def extract_events_from_html(html: str, meeting_type: str) -> List[str]:
             time_str = p_tags[0].get_text(strip=True)
         start_time_str, end_time_str = parse_time_range(time_str)
         if not start_time_str:
-            raise ValueError(f"Could not parse time for {meeting_type} on {event_date}: '{time_str}'")
+            raise ValueError(
+                f"Could not parse time for {meeting_type} on {event_date}: '{time_str}'"
+            )
 
         # Extract meeting sub-type and venue from p tags
         meeting_subtype = ""
@@ -339,7 +345,8 @@ def extract_events_from_html(html: str, meeting_type: str) -> List[str]:
             if pt.lower() in ("agenda", "minutes", "agenda (pdf)", "minutes (pdf)"):
                 continue
             if not meeting_subtype and any(
-                kw in pt.lower() for kw in ("ordinary", "annual", "extra", "parish", "assembly", "meeting")
+                kw in pt.lower()
+                for kw in ("ordinary", "annual", "extra", "parish", "assembly", "meeting")
             ):
                 meeting_subtype = pt
             elif not venue and not re.search(r"\d", pt):
@@ -372,14 +379,18 @@ def extract_events_from_html(html: str, meeting_type: str) -> List[str]:
         try:
             start_dt = datetime.strptime(f"{event_date} {start_time_str}", "%Y-%m-%d %H:%M")
         except ValueError as e:
-            raise ValueError(f"Failed to parse start time for {meeting_type} on {event_date}: {e}") from e
+            raise ValueError(
+                f"Failed to parse start time for {meeting_type} on {event_date}: {e}"
+            ) from e
 
         # Parse or calculate end datetime
         if end_time_str:
             try:
                 end_dt = datetime.strptime(f"{event_date} {end_time_str}", "%Y-%m-%d %H:%M")
             except ValueError as e:
-                raise ValueError(f"Failed to parse explicit end time for {meeting_type} on {event_date}: {e}") from e
+                raise ValueError(
+                    f"Failed to parse explicit end time for {meeting_type} on {event_date}: {e}"
+                ) from e
         else:
             end_dt = start_dt + timedelta(hours=DEFAULT_MEETING_DURATION_HOURS)
 
@@ -388,21 +399,22 @@ def extract_events_from_html(html: str, meeting_type: str) -> List[str]:
 
     return ics_events
 
+
 def _year_options(soup: BeautifulSoup):
     """Return the meeting-list year selector, if the site provides one."""
     return soup.select_one('select[name$="$ddlYear"]')
 
 
-def _select_year(session: requests.Session, response: requests.Response,
-                 selector, year: int) -> requests.Response:
+def _select_year(
+    session: requests.Session, response: requests.Response, selector, year: int
+) -> requests.Response:
     """Submit the site's read-only ASP.NET year filter using its current form state."""
     form = selector.find_parent("form")
     button = selector.parent.select_one('input[type="submit"][name]')
     if not form or not button:
         raise requests.RequestException("Meeting year filter form is incomplete")
     data = {
-        field["name"]: field.get("value", "")
-        for field in form.select('input[type="hidden"][name]')
+        field["name"]: field.get("value", "") for field in form.select('input[type="hidden"][name]')
     }
     data[selector["name"]] = str(year)
     data[button["name"]] = button.get("value", "Submit")
@@ -463,13 +475,16 @@ def fetch_meeting_events(meeting: Dict[str, str]) -> Tuple[List[str], bool]:
     return events, True
 
 
-def fetch_with_retries(url: str, *, session=None, method: str = "GET", **kwargs) -> requests.Response:
+def fetch_with_retries(
+    url: str, *, session=None, method: str = "GET", **kwargs
+) -> requests.Response:
     delay = INITIAL_RETRY_DELAY
     client = session if session is not None else requests
     for attempt in range(REQUEST_RETRIES):
         try:
-            response = client.request(method, url, timeout=REQUEST_TIMEOUT,
-                                      headers={"User-Agent": USER_AGENT}, **kwargs)
+            response = client.request(
+                method, url, timeout=REQUEST_TIMEOUT, headers={"User-Agent": USER_AGENT}, **kwargs
+            )
             response.raise_for_status()
             return response
         except requests.RequestException as exc:
@@ -509,10 +524,13 @@ def validate_homepage_meetings(homepage: str, events_by_name: Dict[str, List[str
         start_line = f"DTSTART;TZID={TIMEZONE}:{expected_start:%Y%m%dT%H%M%S}"
         end_line = f"DTEND;TZID={TIMEZONE}:{expected_end:%Y%m%dT%H%M%S}" if expected_end else None
         if not any(
-            start_line in event.splitlines() and (end_line is None or end_line in event.splitlines())
+            start_line in event.splitlines()
+            and (end_line is None or end_line in event.splitlines())
             for event in events_by_name.get(name, [])
         ):
-            raise ValueError(f"Missing advertised homepage meeting: {name} on {event_date} at {start}")
+            raise ValueError(
+                f"Missing advertised homepage meeting: {name} on {event_date} at {start}"
+            )
 
 
 def validate_calendar(content: str) -> int:
@@ -589,8 +607,8 @@ def configure_logging() -> None:
     """Configure logging for the application."""
     logging.basicConfig(
         level=logging.INFO,
-        format='%(asctime)s - %(levelname)s - %(message)s',
-        handlers=[logging.StreamHandler(sys.stdout)]
+        format="%(asctime)s - %(levelname)s - %(message)s",
+        handlers=[logging.StreamHandler(sys.stdout)],
     )
 
 
@@ -621,10 +639,12 @@ def main() -> None:
     for meeting in meeting_types:
         events, success = fetch_meeting_events(meeting)
         name = meeting["name"].lower()
-        events_by_name["extra ordinary council meeting" if name == "extra ordinary council" else name] = events
+        events_by_name[
+            "extra ordinary council meeting" if name == "extra ordinary council" else name
+        ] = events
         all_events.extend(events)
         if not success:
-            failed_meetings.append(meeting['name'])
+            failed_meetings.append(meeting["name"])
 
     # If there are no upcoming events, keep the last published calendar file.
     # This avoids breaking subscribers just because the site has no future meetings listed
@@ -633,12 +653,16 @@ def main() -> None:
         logging.warning("No upcoming events found across all meeting types.")
         if failed_meetings:
             logging.warning(f"Some meeting pages failed to fetch: {', '.join(failed_meetings)}")
-        logging.warning("Leaving the existing calendar file untouched and exiting with a non-zero status.")
+        logging.warning(
+            "Leaving the existing calendar file untouched and exiting with a non-zero status."
+        )
         sys.exit(1)
 
     if failed_meetings:
         logging.warning(f"Failed to fetch some meetings: {', '.join(failed_meetings)}")
-        logging.warning("Leaving the existing calendar file untouched rather than publishing incomplete data.")
+        logging.warning(
+            "Leaving the existing calendar file untouched rather than publishing incomplete data."
+        )
         sys.exit(1)
 
     try:
@@ -782,7 +806,7 @@ def _build_index_html(event_count: int, meeting_types: list) -> str:
 
         <div class="meetings-card">
             <h2>📋 Meeting Types Tracked</h2>
-            <div class="stat-badge">📌 {event_count} upcoming meeting{'s' if event_count != 1 else ''} in the calendar</div>
+            <div class="stat-badge">📌 {event_count} upcoming meeting{"s" if event_count != 1 else ""} in the calendar</div>
             <div class="meeting-types">
                 {meeting_list or '<div class="meeting-type">Meeting types will appear after the first successful scrape</div>'}
             </div>

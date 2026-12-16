@@ -2,3 +2,15 @@ log.txt
 logs/
 __pycache__/
 *.py[cod]
+
+# Local environments, tool caches and transient files
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+*.tmp
+.DS_Store
+.idea/
