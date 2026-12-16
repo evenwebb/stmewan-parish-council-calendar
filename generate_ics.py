@@ -45,17 +45,13 @@ KNOWN_MEETING_NAMES = {
 }
 
 
-def discover_meeting_pages() -> List[Dict[str, str]]:
+def discover_meeting_pages(homepage: Optional[str] = None) -> List[Dict[str, str]]:
     """Scrape the council homepage to discover meeting type pages dynamically.
     Falls back to hardcoded list if discovery fails."""
     try:
-        resp = requests.get(
-            BASE_URL,
-            timeout=REQUEST_TIMEOUT,
-            headers={"User-Agent": USER_AGENT},
-        )
-        resp.raise_for_status()
-        soup = BeautifulSoup(resp.text, "html.parser")
+        if homepage is None:
+            homepage = fetch_with_retries(BASE_URL).text
+        soup = BeautifulSoup(homepage, "html.parser")
         discovered = []
         seen_names = set()
         for link in soup.find_all("a", href=True):
@@ -309,8 +305,7 @@ def extract_events_from_html(html: str, meeting_type: str) -> List[str]:
         date_str = h4.get_text(strip=True)
         event_date = parse_event_date(date_str)
         if not event_date:
-            logging.warning(f"Could not parse date for {meeting_type}: '{date_str}'")
-            continue
+            raise ValueError(f"Could not parse date for {meeting_type}: '{date_str}'")
 
         if event_date < today:
             logging.debug(f"Skipping past event for {meeting_type}: {event_date} (raw='{date_str}')")
@@ -318,8 +313,7 @@ def extract_events_from_html(html: str, meeting_type: str) -> List[str]:
 
         p_tags = minutes_div.find_all("p")
         if len(p_tags) == 0:
-            logging.warning(f"No time information found for {meeting_type} on {event_date}")
-            continue
+            raise ValueError(f"No time information found for {meeting_type} on {event_date}")
 
         # Find the first <p> that looks like a time (site markup varies)
         time_str = None
@@ -332,8 +326,7 @@ def extract_events_from_html(html: str, meeting_type: str) -> List[str]:
             time_str = p_tags[0].get_text(strip=True)
         start_time_str, end_time_str = parse_time_range(time_str)
         if not start_time_str:
-            logging.warning(f"Could not parse time for {meeting_type} on {event_date}: '{time_str}'")
-            continue
+            raise ValueError(f"Could not parse time for {meeting_type} on {event_date}: '{time_str}'")
 
         # Extract meeting sub-type and venue from p tags
         meeting_subtype = ""
@@ -379,19 +372,14 @@ def extract_events_from_html(html: str, meeting_type: str) -> List[str]:
         try:
             start_dt = datetime.strptime(f"{event_date} {start_time_str}", "%Y-%m-%d %H:%M")
         except ValueError as e:
-            logging.error(f"Failed to parse start time for {meeting_type} on {event_date}: {e}")
-            continue
+            raise ValueError(f"Failed to parse start time for {meeting_type} on {event_date}: {e}") from e
 
         # Parse or calculate end datetime
         if end_time_str:
             try:
                 end_dt = datetime.strptime(f"{event_date} {end_time_str}", "%Y-%m-%d %H:%M")
             except ValueError as e:
-                logging.warning(
-                    f"Failed to parse end time for {meeting_type}, "
-                    f"using default {DEFAULT_MEETING_DURATION_HOURS}-hour duration: {e}"
-                )
-                end_dt = start_dt + timedelta(hours=DEFAULT_MEETING_DURATION_HOURS)
+                raise ValueError(f"Failed to parse explicit end time for {meeting_type} on {event_date}: {e}") from e
         else:
             end_dt = start_dt + timedelta(hours=DEFAULT_MEETING_DURATION_HOURS)
 
@@ -466,8 +454,8 @@ def fetch_meeting_events(meeting: Dict[str, str]) -> Tuple[List[str], bool]:
                     logging.info("Fetching %s year %d", meeting["name"], year)
                     year_response = _select_year(session, response, selector, year)
                     events.extend(extract_events_from_html(year_response.text, meeting["name"]))
-    except requests.RequestException as exc:
-        logging.error("Request failed for %s: %s", meeting["name"], exc)
+    except (requests.RequestException, ValueError) as exc:
+        logging.error("Scrape failed for %s: %s", meeting["name"], exc)
         return [], False
 
     events = _unique_events(events)
@@ -491,6 +479,81 @@ def fetch_with_retries(url: str, *, session=None, method: str = "GET", **kwargs)
             time.sleep(delay)
             delay *= RETRY_MULTIPLIER
     raise requests.RequestException("All retries exhausted")  # safety net for retries=0
+
+
+def validate_homepage_meetings(homepage: str, events_by_name: Dict[str, List[str]]) -> None:
+    """Cross-check advertised upcoming meetings against the detailed-page scrape."""
+    soup = BeautifulSoup(homepage, "html.parser")
+    for card in soup.select("div.minutes"):
+        link = card.select_one("h4 a")
+        if link is None:
+            continue
+        name = re.sub(r"\s+", " ", link.get_text(" ", strip=True)).lower()
+        if name not in KNOWN_MEETING_NAMES:
+            continue
+        paragraph = card.find("p")
+        text = paragraph.get_text(" ", strip=True) if paragraph else ""
+        match = re.match(r"^(.+?)\s+[-–—]\s+(.+)$", text)
+        if not match:
+            raise ValueError(f"Unrecognised homepage meeting date/time: {name}: {text!r}")
+        event_date = parse_event_date(match.group(1))
+        if event_date is None:
+            raise ValueError(f"Unrecognised homepage meeting date: {name}: {text!r}")
+        if event_date < date.today():
+            continue
+        start, end = parse_time_range(match.group(2))
+        if start is None:
+            raise ValueError(f"Unrecognised homepage meeting time: {name}: {text!r}")
+        expected_start = datetime.strptime(f"{event_date} {start}", "%Y-%m-%d %H:%M")
+        expected_end = datetime.strptime(f"{event_date} {end}", "%Y-%m-%d %H:%M") if end else None
+        start_line = f"DTSTART;TZID={TIMEZONE}:{expected_start:%Y%m%dT%H%M%S}"
+        end_line = f"DTEND;TZID={TIMEZONE}:{expected_end:%Y%m%dT%H%M%S}" if expected_end else None
+        if not any(
+            start_line in event.splitlines() and (end_line is None or end_line in event.splitlines())
+            for event in events_by_name.get(name, [])
+        ):
+            raise ValueError(f"Missing advertised homepage meeting: {name} on {event_date} at {start}")
+
+
+def validate_calendar(content: str) -> int:
+    """Reject empty, malformed, duplicate or past event data before publishing."""
+    lines = content.splitlines()
+    if not lines or lines[0] != "BEGIN:VCALENDAR" or lines[-1] != "END:VCALENDAR":
+        raise ValueError("Missing VCALENDAR boundaries")
+    event = None
+    uids = set()
+    count = 0
+    for line in lines:
+        if line == "BEGIN:VEVENT":
+            if event is not None:
+                raise ValueError("Nested calendar event")
+            event = {}
+        elif line == "END:VEVENT":
+            if event is None:
+                raise ValueError("Unmatched END:VEVENT")
+            for field in ("UID", "DTSTAMP", "DTSTART", "DTEND", "SUMMARY"):
+                if not event.get(field):
+                    raise ValueError(f"Calendar event missing {field}")
+            uid = event["UID"]
+            if uid in uids:
+                raise ValueError(f"Duplicate calendar event UID: {uid}")
+            uids.add(uid)
+            start = datetime.strptime(event["DTSTART"], "%Y%m%dT%H%M%S")
+            end = datetime.strptime(event["DTEND"], "%Y%m%dT%H%M%S")
+            datetime.strptime(event["DTSTAMP"], "%Y%m%dT%H%M%SZ")
+            if start.date() < date.today() or end <= start:
+                raise ValueError(f"Invalid or past calendar event: {uid}")
+            count += 1
+            event = None
+        elif event is not None and not line.startswith((" ", "\t")) and ":" in line:
+            key, value = line.split(":", 1)
+            key = key.split(";", 1)[0]
+            if key in event:
+                raise ValueError(f"Duplicate event property: {key}")
+            event[key] = value
+    if event is not None or count == 0:
+        raise ValueError("Calendar event missing or incomplete")
+    return count
 
 
 def generate_ical_content(events: List[str]) -> str:
@@ -546,10 +609,19 @@ def main() -> None:
     all_events = []
     failed_meetings = []
 
-    # Fetch events from all meeting types (discovered dynamically, fallback to hardcoded)
-    meeting_types = discover_meeting_pages()
+    # Use the independent homepage listing to catch omitted meetings even if
+    # the detail pages have returned other valid future events.
+    try:
+        homepage = fetch_with_retries(BASE_URL).text
+    except requests.RequestException as exc:
+        logging.error("Cannot verify homepage meeting listings: %s", exc)
+        sys.exit(1)
+    meeting_types = discover_meeting_pages(homepage)
+    events_by_name = {}
     for meeting in meeting_types:
         events, success = fetch_meeting_events(meeting)
+        name = meeting["name"].lower()
+        events_by_name["extra ordinary council meeting" if name == "extra ordinary council" else name] = events
         all_events.extend(events)
         if not success:
             failed_meetings.append(meeting['name'])
@@ -569,6 +641,12 @@ def main() -> None:
         logging.warning("Leaving the existing calendar file untouched rather than publishing incomplete data.")
         sys.exit(1)
 
+    try:
+        validate_homepage_meetings(homepage, events_by_name)
+    except ValueError as exc:
+        logging.error("Calendar source validation failed: %s", exc)
+        sys.exit(1)
+    all_events = _unique_events(all_events)
     logging.info(f"Total events collected: {len(all_events)}")
 
     # Ensure output directory exists (OUTPUT_DIR may be empty for repo root)
@@ -577,6 +655,12 @@ def main() -> None:
 
     # Generate and write calendar file
     ical_content = generate_ical_content(all_events)
+    try:
+        if validate_calendar(ical_content) != len(all_events):
+            raise ValueError("Calendar event count differs from scraped event count")
+    except ValueError as exc:
+        logging.error("Calendar output validation failed: %s", exc)
+        sys.exit(1)
     ics_path = os.path.join(OUTPUT_DIR, OUTPUT_FILE)
     try:
         tmp = ics_path + ".tmp"

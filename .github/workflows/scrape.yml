@@ -47,6 +47,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p logs
+          touch logs/scrape-start
           ATTEMPTS="${SCRAPER_RUN_ATTEMPTS:-2}"
           if [ "$ATTEMPTS" -lt 1 ]; then ATTEMPTS=1; fi
           attempt=1
@@ -68,11 +69,11 @@ jobs:
 
       - name: Validate output
         run: |
-          if [ ! -f stmewan.ics ]; then
-            echo "ERROR: stmewan.ics file was not created!"
+          if ! [ stmewan.ics -nt logs/scrape-start ]; then
+            echo "ERROR: stmewan.ics was not regenerated during this run"
             exit 1
           fi
-          echo "Output file validated successfully"
+          python -c 'from pathlib import Path; from generate_ics import validate_calendar; print("Validated", validate_calendar(Path("stmewan.ics").read_text()), "events")'
 
       - name: Commit and push iCal file
         run: |

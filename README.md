@@ -101,7 +101,7 @@ This repo includes `.github/workflows/scrape.yml`:
 - `🖱️` Supports manual runs (`workflow_dispatch`)
 - `🧪` Runs scraper regression tests before updating the feed
 - `🔁` Retries scraper runs before failing (`SCRAPER_RUN_ATTEMPTS`, default `2`)
-- `✅` Validates that `stmewan.ics` was generated; retains the previous feed on a failed or empty scrape
+- `✅` Cross-checks meetings advertised on the council homepage and validates fresh, nonempty, non-duplicate calendar output; retains the previous feed if a scrape fails
 - `📝` Commits output only when changed
 - `🚨` Optionally opens or updates a GitHub issue on failure (`CREATE_FAILURE_ISSUE=true`)
 

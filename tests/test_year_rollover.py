@@ -100,6 +100,7 @@ class YearRolloverTests(unittest.TestCase):
 
     def test_incomplete_scrape_keeps_existing_calendar(self):
         with TemporaryDirectory() as tmp, patch.object(scraper, "OUTPUT_DIR", tmp), \
+                patch.object(scraper, "fetch_with_retries", return_value=response("")), \
                 patch.object(scraper, "discover_meeting_pages", return_value=[MEETING, MEETING]), \
                 patch.object(scraper, "fetch_meeting_events", side_effect=[(["event"], True), ([], False)]):
             output = Path(tmp) / scraper.OUTPUT_FILE
