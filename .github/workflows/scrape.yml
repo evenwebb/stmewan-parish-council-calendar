@@ -41,7 +41,10 @@ jobs:
           UV_SYSTEM_PYTHON: 1
         run: uv pip install -r requirements.txt
 
+      - name: Run scraper tests
+        run: python -m unittest discover -s tests
       - name: Generate iCal (with retries)
+        shell: bash
         run: |
           mkdir -p logs
           ATTEMPTS="${SCRAPER_RUN_ATTEMPTS:-2}"

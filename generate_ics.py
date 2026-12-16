@@ -400,39 +400,88 @@ def extract_events_from_html(html: str, meeting_type: str) -> List[str]:
 
     return ics_events
 
+def _year_options(soup: BeautifulSoup):
+    """Return the meeting-list year selector, if the site provides one."""
+    return soup.select_one('select[name$="$ddlYear"]')
+
+
+def _select_year(session: requests.Session, response: requests.Response,
+                 selector, year: int) -> requests.Response:
+    """Submit the site's read-only ASP.NET year filter using its current form state."""
+    form = selector.find_parent("form")
+    button = selector.parent.select_one('input[type="submit"][name]')
+    if not form or not button:
+        raise requests.RequestException("Meeting year filter form is incomplete")
+    data = {
+        field["name"]: field.get("value", "")
+        for field in form.select('input[type="hidden"][name]')
+    }
+    data[selector["name"]] = str(year)
+    data[button["name"]] = button.get("value", "Submit")
+    url = urljoin(response.url, form.get("action") or response.url)
+    result = fetch_with_retries(url, session=session, method="POST", data=data)
+    result_selector = _year_options(BeautifulSoup(result.text, "html.parser"))
+    selected = result_selector.select_one("option[selected]") if result_selector else None
+    if selected is None or selected.get("value") != str(year):
+        raise requests.RequestException(f"Meeting page did not confirm selected year {year}")
+    return result
+
+
+def _unique_events(events: List[str]) -> List[str]:
+    """Deduplicate identical calendar entries without considering DTSTAMP."""
+    unique = {}
+    for event in events:
+        uid = next(line for line in event.splitlines() if line.startswith("UID:"))
+        unique.setdefault(uid, event)
+    return list(unique.values())
+
+
 def fetch_meeting_events(meeting: Dict[str, str]) -> Tuple[List[str], bool]:
-    """
-    Fetch and extract events for a specific meeting type.
-
-    Args:
-        meeting: Dictionary containing meeting 'name' and 'url'
-
-    Returns:
-        Tuple of (list of event strings, success boolean)
-    """
-    logging.info(f"Fetching {meeting['name']} page from {meeting['url']}")
+    """Fetch the default listing and any available current/next-year views."""
+    logging.info("Fetching %s page from %s", meeting["name"], meeting["url"])
     try:
-        response = fetch_with_retries(meeting["url"])
-    except requests.exceptions.Timeout:
-        logging.error(f"Timeout fetching {meeting['name']} page after {REQUEST_TIMEOUT} seconds")
-        return [], False
-    except requests.exceptions.HTTPError as e:
-        logging.error(f"HTTP error fetching {meeting['name']} page: {e}")
-        return [], False
-    except requests.exceptions.RequestException as e:
-        logging.error(f"Request failed for {meeting['name']}: {e}")
+        with requests.Session() as session:
+            response = fetch_with_retries(meeting["url"], session=session)
+            soup = BeautifulSoup(response.text, "html.parser")
+            events = extract_events_from_html(response.text, meeting["name"])
+            selector = _year_options(soup)
+            if selector:
+                available = {option.get("value") for option in selector.select("option")}
+                # The initial page may show the current year's data even when
+                # the first option is next year, with no explicit selected flag.
+                # Do not assume the browser's default selected option is the
+                # year of the server-rendered list.
+                displayed = set()
+                for heading in soup.select("div.minutes h4"):
+                    event_date = parse_event_date(heading.get_text(strip=True))
+                    if event_date:
+                        displayed.add(event_date.year)
+                selected = selector.select_one("option[selected]")
+                if selected and (selected.get("value") or "").isdigit():
+                    displayed.add(int(selected["value"]))
+                current_year = date.today().year
+                for year in (current_year, current_year + 1):
+                    if str(year) not in available or year in displayed:
+                        continue
+                    logging.info("Fetching %s year %d", meeting["name"], year)
+                    year_response = _select_year(session, response, selector, year)
+                    events.extend(extract_events_from_html(year_response.text, meeting["name"]))
+    except requests.RequestException as exc:
+        logging.error("Request failed for %s: %s", meeting["name"], exc)
         return [], False
 
-    events = extract_events_from_html(response.text, meeting["name"])
-    logging.info(f"Extracted {len(events)} upcoming events from {meeting['name']}")
+    events = _unique_events(events)
+    logging.info("Extracted %d upcoming events from %s", len(events), meeting["name"])
     return events, True
 
 
-def fetch_with_retries(url: str) -> requests.Response:
+def fetch_with_retries(url: str, *, session=None, method: str = "GET", **kwargs) -> requests.Response:
     delay = INITIAL_RETRY_DELAY
+    client = session if session is not None else requests
     for attempt in range(REQUEST_RETRIES):
         try:
-            response = requests.get(url, timeout=REQUEST_TIMEOUT, headers={"User-Agent": USER_AGENT})
+            response = client.request(method, url, timeout=REQUEST_TIMEOUT,
+                                      headers={"User-Agent": USER_AGENT}, **kwargs)
             response.raise_for_status()
             return response
         except requests.RequestException as exc:
@@ -517,7 +566,8 @@ def main() -> None:
 
     if failed_meetings:
         logging.warning(f"Failed to fetch some meetings: {', '.join(failed_meetings)}")
-        logging.warning("Calendar will be incomplete")
+        logging.warning("Leaving the existing calendar file untouched rather than publishing incomplete data.")
+        sys.exit(1)
 
     logging.info(f"Total events collected: {len(all_events)}")
 

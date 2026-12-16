@@ -43,7 +43,7 @@ python3 generate_ics.py
 
 | Feature | Description |
 |---|---|
-| `🏛️ Multi-Page Meeting Scrape` | Collects upcoming events across configured St Mewan meeting page types. |
+| `🏛️ Multi-Page Meeting Scrape` | Collects upcoming events across configured St Mewan meeting page types, including published next-year listings. |
 | `🕒 Date/Time Parsing` | Supports single times and explicit time ranges per meeting entry. |
 | `🔗 Agenda & Minutes Links` | Adds available agenda/minutes URLs into event descriptions automatically. |
 | `📆 Upcoming-Only Focus` | Filters out past events and keeps future meetings in output. |
@@ -99,8 +99,9 @@ This repo includes `.github/workflows/scrape.yml`:
 
 - `⏰` Runs daily at `11:00 UTC`
 - `🖱️` Supports manual runs (`workflow_dispatch`)
+- `🧪` Runs scraper regression tests before updating the feed
 - `🔁` Retries scraper runs before failing (`SCRAPER_RUN_ATTEMPTS`, default `2`)
-- `✅` Validates that `stmewan.ics` was generated
+- `✅` Validates that `stmewan.ics` was generated; retains the previous feed on a failed or empty scrape
 - `📝` Commits output only when changed
 - `🚨` Optionally opens or updates a GitHub issue on failure (`CREATE_FAILURE_ISSUE=true`)
 
